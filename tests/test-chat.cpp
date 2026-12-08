@@ -1898,6 +1898,45 @@ static void test_convert_responses_to_chatcmpl() {
         assert_equals(100, result.at("max_tokens").get<int>());
     }
 
+    // Tool outputs can carry text and images from the Responses API.
+    {
+        json input = json::parse(R"({
+            "input": [
+                {
+                    "type": "function_call",
+                    "call_id": "call_123",
+                    "name": "inspect_page",
+                    "arguments": "{}"
+                },
+                {
+                    "type": "function_call_output",
+                    "call_id": "call_123",
+                    "output": [
+                        {"type": "input_text", "text": "Page screenshot:"},
+                        {"type": "input_image", "image_url": "data:image/png;base64,aGVsbG8="},
+                        {"type": "output_text", "text": "Inspection complete."}
+                    ]
+                }
+            ],
+            "model": "test-model"
+        })");
+
+        json result = server_chat_convert_responses_to_chatcmpl(input);
+
+        assert_equals((size_t) 2, result.at("messages").size());
+        const auto & tool_msg = result.at("messages")[1];
+        assert_equals(std::string("tool"), tool_msg.at("role").get<std::string>());
+        assert_equals(std::string("call_123"), tool_msg.at("tool_call_id").get<std::string>());
+        assert_equals(std::string("text"), tool_msg.at("content")[0].at("type").get<std::string>());
+        assert_equals(std::string("Page screenshot:"), tool_msg.at("content")[0].at("text").get<std::string>());
+        assert_equals(std::string("image_url"), tool_msg.at("content")[1].at("type").get<std::string>());
+        assert_equals(
+            std::string("data:image/png;base64,aGVsbG8="),
+            tool_msg.at("content")[1].at("image_url").at("url").get<std::string>());
+        assert_equals(std::string("text"), tool_msg.at("content")[2].at("type").get<std::string>());
+        assert_equals(std::string("Inspection complete."), tool_msg.at("content")[2].at("text").get<std::string>());
+    }
+
     // Test mixed Responses tools: convert only function tools
     {
         json input = json::parse(R"({

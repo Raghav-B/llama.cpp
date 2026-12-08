@@ -55,13 +55,16 @@ def test_responses_stream_with_openai_library():
             assert r.item.id is not None
             assert r.item.id.startswith("msg_")
             msg_id = r.item.id
+            assert r.output_index == 0
         if (r.type == "response.content_part.added" or
             r.type == "response.output_text.delta" or
             r.type == "response.output_text.done" or
             r.type == "response.content_part.done"):
             assert r.item_id == msg_id
+            assert r.output_index == 0
         if r.type == "response.output_item.done":
             assert r.item.id == msg_id
+            assert r.output_index == 0
 
         if r.type == "response.output_text.delta":
             gathered_text += r.delta

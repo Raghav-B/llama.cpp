@@ -601,8 +601,13 @@ json server_task_result_cmpl_final::to_json_oaicompat_resp() {
 json server_task_result_cmpl_final::to_json_oaicompat_resp_stream() {
     std::vector<json> server_sent_events;
     std::vector<json> output;
+    const bool has_reasoning = oaicompat_msg.reasoning_content != "";
+    const bool has_text = oaicompat_msg.content != "";
+    const size_t reasoning_output_index = 0;
+    const size_t message_output_index = has_reasoning ? 1 : 0;
+    const size_t tool_output_index_base = message_output_index + (has_text ? 1 : 0);
 
-    if (oaicompat_msg.reasoning_content != "") {
+    if (has_reasoning) {
         const json output_item = json {
             {"id",      oai_resp_reasoning_id},
             {"summary", json::array()},
@@ -618,18 +623,20 @@ json server_task_result_cmpl_final::to_json_oaicompat_resp_stream() {
             {"event", "response.output_item.done"},
             {"data", json {
                 {"type", "response.output_item.done"},
+                {"output_index", reasoning_output_index},
                 {"item", output_item}
             }}
         });
         output.push_back(output_item);
     }
 
-    if (oaicompat_msg.content != "") {
+    if (has_text) {
         server_sent_events.push_back(json {
             {"event", "response.output_text.done"},
             {"data", json {
                 {"type",    "response.output_text.done"},
                 {"item_id", oai_resp_message_id},
+                {"output_index", message_output_index},
                 {"text",    oaicompat_msg.content}
             }}
         });
@@ -646,6 +653,8 @@ json server_task_result_cmpl_final::to_json_oaicompat_resp_stream() {
             {"data", json {
                 {"type",    "response.content_part.done"},
                 {"item_id", oai_resp_message_id},
+                {"output_index", message_output_index},
+                {"content_index", 0},
                 {"part",    content_part}
             }}
         });
@@ -661,13 +670,15 @@ json server_task_result_cmpl_final::to_json_oaicompat_resp_stream() {
             {"event", "response.output_item.done"},
             {"data", json {
                 {"type", "response.output_item.done"},
+                {"output_index", message_output_index},
                 {"item", output_item}
             }}
         });
         output.push_back(output_item);
     }
 
-    for (const common_chat_tool_call & tool_call : oaicompat_msg.tool_calls) {
+    for (size_t tool_call_index = 0; tool_call_index < oaicompat_msg.tool_calls.size(); ++tool_call_index) {
+        const common_chat_tool_call & tool_call = oaicompat_msg.tool_calls[tool_call_index];
         const json output_item = {
             {"id",        "fc_" + tool_call.id},
             {"type",      "function_call"},
@@ -680,6 +691,7 @@ json server_task_result_cmpl_final::to_json_oaicompat_resp_stream() {
             {"event", "response.output_item.done"},
             {"data", json {
                 {"type", "response.output_item.done"},
+                {"output_index", tool_output_index_base + tool_call_index},
                 {"item", output_item}
             }}
         });
@@ -1205,13 +1217,16 @@ json server_task_result_cmpl_partial::to_json_oaicompat_resp() {
         });
     }
 
+    bool thinking_started = thinking_block_started;
+    bool text_started = text_block_started;
     for (const common_chat_msg_diff & diff : oaicompat_msg_diffs) {
         if (!diff.reasoning_content_delta.empty()) {
-            if (!thinking_block_started) {
+            if (!thinking_started) {
                 events.push_back(json {
                     {"event", "response.output_item.added"},
                     {"data", json {
                         {"type", "response.output_item.added"},
+                        {"output_index", 0},
                         {"item", json {
                             {"id",                oai_resp_reasoning_id},
                             {"summary",           json::array()},
@@ -1222,7 +1237,7 @@ json server_task_result_cmpl_partial::to_json_oaicompat_resp() {
                         }},
                     }},
                 });
-                thinking_block_started = true;
+                thinking_started = true;
             }
             events.push_back(json {
                 {"event", "response.reasoning_text.delta"},
@@ -1230,16 +1245,19 @@ json server_task_result_cmpl_partial::to_json_oaicompat_resp() {
                     {"type",    "response.reasoning_text.delta"},
                     {"delta",   diff.reasoning_content_delta},
                     {"item_id", oai_resp_reasoning_id},
+                    {"output_index", 0},
                 }},
             });
         }
 
         if (!diff.content_delta.empty()) {
-            if (!text_block_started) {
+            const size_t message_output_index = thinking_started ? 1 : 0;
+            if (!text_started) {
                 events.push_back(json {
                     {"event", "response.output_item.added"},
                     {"data", json {
                         {"type", "response.output_item.added"},
+                        {"output_index", message_output_index},
                         {"item", json {
                             {"content", json::array()},
                             {"id",      oai_resp_message_id},
@@ -1254,29 +1272,36 @@ json server_task_result_cmpl_partial::to_json_oaicompat_resp() {
                     {"data", json {
                         {"type",    "response.content_part.added"},
                         {"item_id", oai_resp_message_id},
+                        {"output_index", message_output_index},
+                        {"content_index", 0},
                         {"part", json {
                             {"type", "output_text"},
                             {"text", ""},
                         }},
                     }},
                 });
-                text_block_started = true;
+                text_started = true;
             }
             events.push_back(json {
                 {"event", "response.output_text.delta"},
                 {"data", json {
                     {"type",    "response.output_text.delta"},
                     {"item_id", oai_resp_message_id},
+                    {"output_index", message_output_index},
+                    {"content_index", 0},
                     {"delta",   diff.content_delta},
                 }},
             });
         }
 
         if (!diff.tool_call_delta.name.empty()) {
+            const size_t tool_output_index =
+                (thinking_started ? 1 : 0) + (text_started ? 1 : 0) + diff.tool_call_index;
             events.push_back(json {
                 {"event", "response.output_item.added"},
                 {"data", json {
                     {"type",  "response.output_item.added"},
+                    {"output_index", tool_output_index},
                     {"item", json {
                         {"id",        "fc_" + diff.tool_call_delta.id},
                         {"arguments", ""},
@@ -1291,12 +1316,15 @@ json server_task_result_cmpl_partial::to_json_oaicompat_resp() {
         }
 
         if (!diff.tool_call_delta.arguments.empty()) {
+            const size_t tool_output_index =
+                (thinking_started ? 1 : 0) + (text_started ? 1 : 0) + diff.tool_call_index;
             events.push_back(json {
                 {"event", "response.function_call_arguments.delta"},
                 {"data", json {
                     {"type",    "response.function_call_arguments.delta"},
                     {"delta",   diff.tool_call_delta.arguments},
                     {"item_id", "fc_" + oai_resp_fc_id},
+                    {"output_index", tool_output_index},
                 }},
             });
         }
